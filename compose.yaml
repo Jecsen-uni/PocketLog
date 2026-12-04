@@ -1,0 +1,250 @@
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Run node scripts/setup-local.mjs first}"
+      MYSQL_ROOT_HOST: "%"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./backend/init-db:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", 'mysql --protocol=tcp -h 127.0.0.1 -u root -p"$$MYSQL_ROOT_PASSWORD" -Nse "SELECT 1"']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  mailpit:
+    image: axllent/mailpit:v1.27.4
+    ports:
+      - "127.0.0.1:8025:8025"
+
+  phpmyadmin:
+    image: phpmyadmin:latest
+    profiles: [tools]
+    ports:
+      - "127.0.0.1:8080:80"
+    environment:
+      PMA_HOST: mysql
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+
+  gateway:
+    build: ./backend/gateway-services
+    restart: unless-stopped
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${API_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(response => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    environment:
+      PORT: 3000
+      DB_HOST: "mysql"
+      DB_USER: "root"
+      DB_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Run node scripts/setup-local.mjs first}"
+      DB_NAME: "pocketlog_auth"
+      JWT_SECRET: "${JWT_SECRET:?Run node scripts/setup-local.mjs first}"
+      WEB_ORIGIN: "${WEB_ORIGIN:-http://localhost:5173}"
+      AUTH_SERVICE_URL: "http://auth:3001"
+      USER_SERVICE_URL: "http://user:3002"
+      WALLET_SERVICE_URL: "http://wallet:3004"
+      CATEGORY_SERVICE_URL: "http://category:3005"
+      TRANSACTION_SERVICE_URL: "http://transaction:3006"
+      REMINDER_SERVICE_URL: "http://reminder:3007"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      auth:
+        condition: service_started
+      user:
+        condition: service_started
+      email:
+        condition: service_started
+      wallet:
+        condition: service_started
+      category:
+        condition: service_started
+      transaction:
+        condition: service_started
+      reminder:
+        condition: service_started
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./backend/gateway-services/src
+          target: /app/src
+        - action: rebuild
+          path: ./backend/gateway-services/package.json
+
+  auth:
+    build: ./backend/auth-services
+    restart: unless-stopped
+    volumes:
+      - avatars:/app/public/avatars
+    environment:
+      PORT: 3001
+      DB_HOST: "mysql"
+      DB_USER: "root"
+      DB_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Run node scripts/setup-local.mjs first}"
+      DB_NAME: "pocketlog_auth"
+      JWT_SECRET: "${JWT_SECRET:?Run node scripts/setup-local.mjs first}"
+      REFRESH_TOKEN_SECRET: "${REFRESH_TOKEN_SECRET:?Run node scripts/setup-local.mjs first}"
+      OTP_CHALLENGE_SECRET: "${OTP_CHALLENGE_SECRET:?Run node scripts/setup-local.mjs first}"
+      INTERNAL_API_KEY: "${INTERNAL_API_KEY:?Run node scripts/setup-local.mjs first}"
+      EMAIL_SERVICE_URL: "http://email:3003"
+      USER_SERVICE_URL: "http://user:3002"
+      WALLET_SERVICE_URL: "http://wallet:3004"
+      CATEGORY_SERVICE_URL: "http://category:3005"
+      TRANSACTION_SERVICE_URL: "http://transaction:3006"
+      REMINDER_SERVICE_URL: "http://reminder:3007"
+      GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}"
+      GOOGLE_CLIENT_SECRET: "${GOOGLE_CLIENT_SECRET:-}"
+      GOOGLE_CALLBACK_URL: "${GOOGLE_CALLBACK_URL:-http://localhost:3000/auth/google/callback}"
+      GOOGLE_APP_REDIRECT_URL: "${GOOGLE_APP_REDIRECT_URL:-http://localhost:5173/}"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./backend/auth-services/src
+          target: /app/src
+        - action: rebuild
+          path: ./backend/auth-services/package.json
+
+  user:
+    build: ./backend/user-services
+    restart: unless-stopped
+    environment:
+      PORT: 3002
+      DB_HOST: "mysql"
+      DB_USER: "root"
+      DB_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Run node scripts/setup-local.mjs first}"
+      DB_NAME: "pocketlog_user"
+      OTP_CHALLENGE_SECRET: "${OTP_CHALLENGE_SECRET:?Run node scripts/setup-local.mjs first}"
+      INTERNAL_API_KEY: "${INTERNAL_API_KEY:?Run node scripts/setup-local.mjs first}"
+      EMAIL_SERVICE_URL: "http://email:3003"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./backend/user-services/src
+          target: /app/src
+        - action: rebuild
+          path: ./backend/user-services/package.json
+
+  email:
+    build: ./backend/email-services
+    restart: unless-stopped
+    environment:
+      PORT: 3003
+      INTERNAL_API_KEY: "${INTERNAL_API_KEY:?Run node scripts/setup-local.mjs first}"
+      SMTP_HOST: "${SMTP_HOST:-mailpit}"
+      SMTP_PORT: "${SMTP_PORT:-1025}"
+      SMTP_EMAIL: "${SMTP_EMAIL:-pocketlog@localhost}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./backend/email-services/src
+          target: /app/src
+        - action: rebuild
+          path: ./backend/email-services/package.json
+
+  wallet:
+    build: ./backend/wallet-services
+    restart: unless-stopped
+    environment:
+      PORT: 3004
+      DB_HOST: "mysql"
+      DB_USER: "root"
+      DB_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Run node scripts/setup-local.mjs first}"
+      DB_NAME: "pocketlog_wallet"
+      INTERNAL_API_KEY: "${INTERNAL_API_KEY:?Run node scripts/setup-local.mjs first}"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./backend/wallet-services/src
+          target: /app/src
+        - action: rebuild
+          path: ./backend/wallet-services/package.json
+
+  category:
+    build: ./backend/category-services
+    restart: unless-stopped
+    environment:
+      PORT: 3005
+      DB_HOST: "mysql"
+      DB_USER: "root"
+      DB_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Run node scripts/setup-local.mjs first}"
+      DB_NAME: "pocketlog_category"
+      INTERNAL_API_KEY: "${INTERNAL_API_KEY:?Run node scripts/setup-local.mjs first}"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./backend/category-services/src
+          target: /app/src
+        - action: rebuild
+          path: ./backend/category-services/package.json
+
+  transaction:
+    build: ./backend/transaction-services
+    restart: unless-stopped
+    environment:
+      PORT: 3006
+      DB_HOST: "mysql"
+      DB_USER: "root"
+      DB_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Run node scripts/setup-local.mjs first}"
+      DB_NAME: "pocketlog_transaction"
+      INTERNAL_API_KEY: "${INTERNAL_API_KEY:?Run node scripts/setup-local.mjs first}"
+      WALLET_SERVICE_URL: "http://wallet:3004"
+      CATEGORY_SERVICE_URL: "http://category:3005"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./backend/transaction-services/src
+          target: /app/src
+        - action: rebuild
+          path: ./backend/transaction-services/package.json
+
+  reminder:
+    build: ./backend/reminder-services
+    restart: unless-stopped
+    environment:
+      PORT: 3007
+      DB_HOST: "mysql"
+      DB_USER: "root"
+      DB_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Run node scripts/setup-local.mjs first}"
+      DB_NAME: "pocketlog_reminder"
+      INTERNAL_API_KEY: "${INTERNAL_API_KEY:?Run node scripts/setup-local.mjs first}"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./backend/reminder-services/src
+          target: /app/src
+        - action: rebuild
+          path: ./backend/reminder-services/package.json
+
+volumes:
+  mysql_data:
+  avatars:
+

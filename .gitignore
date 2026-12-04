@@ -1,0 +1,7 @@
+.env
+.env.*
+!.env.example
+node_modules/
+compose.override.yaml
+backend/auth-services/public/avatars/
+frontend/flutter_run.err
